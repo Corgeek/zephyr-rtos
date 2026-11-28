@@ -5,3 +5,4 @@
 rsource "Kconfig.uvc"
 rsource "Kconfig.bt_hci"
 rsource "Kconfig.hub"
+rsource "Kconfig.hid_kbd"

@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright The Zephyr Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Input device for a USB keyboard attached to the USB host stack.
+
+  The node does not describe the keyboard itself, which is found by
+  enumeration as a HID boot keyboard interface (0x03/0x01/0x01). Each node
+  takes one keyboard; with several nodes, the keyboards bind to them in
+  the order they are connected.
+
+  Example:
+
+    usb_kbd: usbh-hid-kbd {
+            compatible = "zephyr,usbh-hid-kbd";
+    };
+
+compatible: "zephyr,usbh-hid-kbd"

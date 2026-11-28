@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Copyright The Zephyr Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+config USBH_HID_KBD
+	bool "USB host boot keyboard input driver [EXPERIMENTAL]"
+	default y
+	depends on DT_HAS_ZEPHYR_USBH_HID_KBD_ENABLED
+	depends on INPUT
+	select EXPERIMENTAL
+	help
+	  Input driver for a USB keyboard attached to the USB host: a HID
+	  interface of the boot keyboard subclass (0x03/0x01/0x01), read in
+	  the boot protocol. Key presses and releases are reported as
+	  INPUT_EV_KEY events. The LEDs are not driven.
+
+if USBH_HID_KBD
+
+module = USBH_HID_KBD
+module-str = usbh hid kbd
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # USBH_HID_KBD
