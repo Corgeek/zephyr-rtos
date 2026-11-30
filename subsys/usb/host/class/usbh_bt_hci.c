@@ -34,8 +34,15 @@ LOG_MODULE_REGISTER(usbh_bt_hci, CONFIG_USBH_BT_HCI_LOG_LEVEL);
 
 #define DT_DRV_COMPAT zephyr_bt_hci_usbh
 
-/* Bluetooth Core Specification Vol 4, Part B, 2.2 */
-#define USBH_BT_HCI_CMD_REQTYPE (USB_REQTYPE_TYPE_CLASS << 5)
+/*
+ * Bluetooth Core Specification Vol 4, Part B, 2.2.2: commands are class
+ * requests to the device, or to the interface when the controller is a
+ * function of a composite device.
+ */
+#define USBH_BT_HCI_CMD_REQTYPE_DEVICE                                                             \
+	((USB_REQTYPE_TYPE_CLASS << 5) | USB_REQTYPE_RECIPIENT_DEVICE)
+#define USBH_BT_HCI_CMD_REQTYPE_IFACE                                                              \
+	((USB_REQTYPE_TYPE_CLASS << 5) | USB_REQTYPE_RECIPIENT_INTERFACE)
 #define USBH_BT_HCI_CMD_REQUEST 0x00U
 
 /* Completed IN transfers waiting for the RX thread, one per IN endpoint */
@@ -46,12 +53,20 @@ enum usbh_bt_hci_flag {
 	USBH_BT_HCI_CONNECTED,
 	/* The HCI transport is open */
 	USBH_BT_HCI_OPEN,
+	/*
+	 * The controller was removed while the transport was open. A
+	 * controller connected afterwards is not used until the transport
+	 * has been closed and opened again.
+	 */
+	USBH_BT_HCI_LOST,
 };
 
 /* Reassembly state of one IN endpoint */
 struct usbh_bt_hci_rx {
 	/* H:4 packet type delivered by the endpoint */
 	uint8_t h4_type;
+	/* The RX thread is processing a completed transfer */
+	bool busy;
 	/* Pending IN transfer, NULL if none */
 	struct uhc_transfer *xfer;
 	/* Received bytes of the packet being reassembled */
@@ -72,9 +87,16 @@ struct usbh_bt_hci_config {
 struct usbh_bt_hci_data {
 	/* bt_hci_driver_data must be first */
 	struct bt_hci_driver_data common;
-	/* Protects udev, the endpoint addresses and the pending transfers */
+	/*
+	 * Protects udev, the interface and endpoint addresses, and the
+	 * xfer and busy members of evt_rx and acl_rx
+	 */
 	struct k_mutex lock;
+	/* Signalled when an IN transfer is no longer pending or processed */
+	struct k_condvar rx_idle;
 	struct usb_device *udev;
+	uint8_t cmd_reqtype;
+	uint8_t ifnum;
 	uint8_t evt_ep;
 	uint8_t acl_in_ep;
 	uint8_t acl_out_ep;
@@ -125,8 +147,8 @@ static size_t usbh_bt_hci_frame_len(const struct usbh_bt_hci_rx *const rx)
 	return BT_HCI_ACL_HDR_SIZE + sys_le16_to_cpu(hdr->len);
 }
 
-static void usbh_bt_hci_deliver(const struct device *dev,
-				struct usbh_bt_hci_rx *const rx, const size_t len)
+static void usbh_bt_hci_deliver(const struct device *dev, struct usbh_bt_hci_rx *const rx,
+				const size_t len)
 {
 	struct usbh_bt_hci_data *const data = dev->data;
 	struct net_buf *buf;
@@ -139,13 +161,23 @@ static void usbh_bt_hci_deliver(const struct device *dev,
 					     discardable ? K_NO_WAIT : K_MSEC(100));
 		} while (buf == NULL && !discardable &&
 			 atomic_test_bit(&data->flags, USBH_BT_HCI_OPEN));
+
+		if (buf == NULL) {
+			if (discardable) {
+				LOG_DBG("No buffer for discardable event 0x%02x, dropped",
+					rx->frame[0]);
+			} else {
+				LOG_WRN("Transport closed, event 0x%02x dropped", rx->frame[0]);
+			}
+
+			return;
+		}
 	} else {
 		buf = bt_buf_get_rx(BT_BUF_ACL_IN, K_NO_WAIT);
-	}
-
-	if (buf == NULL) {
-		LOG_WRN("No buffer for H:4 type %u, dropped", rx->h4_type);
-		return;
+		if (buf == NULL) {
+			LOG_ERR("No buffer for ACL data, dropped");
+			return;
+		}
 	}
 
 	if (net_buf_tailroom(buf) < len) {
@@ -154,12 +186,11 @@ static void usbh_bt_hci_deliver(const struct device *dev,
 		return;
 	}
 
-	net_buf_add_mem(buf, rx->frame, len);
+	(void)net_buf_add_mem(buf, rx->frame, len);
 	bt_hci_recv(dev, buf);
 }
 
-static void usbh_bt_hci_reassemble(const struct device *dev,
-				   struct usbh_bt_hci_rx *const rx,
+static void usbh_bt_hci_reassemble(const struct device *dev, struct usbh_bt_hci_rx *const rx,
 				   const uint8_t *src, size_t src_len)
 {
 	while (src_len > 0U) {
@@ -181,7 +212,7 @@ static void usbh_bt_hci_reassemble(const struct device *dev,
 			chunk = MIN(frame_len - rx->len, src_len);
 		}
 
-		memcpy(&rx->frame[rx->len], src, chunk);
+		(void)memcpy(&rx->frame[rx->len], src, chunk);
 		rx->len += chunk;
 		src += chunk;
 		src_len -= chunk;
@@ -285,15 +316,45 @@ err:
 	return ret;
 }
 
-/* Must be called with data->lock held */
+/*
+ * Must be called with data->lock held, while data->udev is valid. A cancelled
+ * transfer returns through usbh_bt_hci_rx_cb(), unless it is forgotten here.
+ */
 static void usbh_bt_hci_rx_cancel(struct usbh_bt_hci_data *const data,
-				  struct usbh_bt_hci_rx *const rx)
+				  struct usbh_bt_hci_rx *const rx, const bool forget)
 {
-	if (rx->xfer != NULL && data->udev != NULL) {
-		/* The transfer returns through usbh_bt_hci_rx_cb() */
-		if (usbh_xfer_dequeue(data->udev, rx->xfer) != 0) {
-			LOG_ERR("Failed to cancel transfer");
-		}
+	if (rx->xfer == NULL) {
+		return;
+	}
+
+	if (usbh_xfer_dequeue(data->udev, rx->xfer) != 0) {
+		LOG_ERR("Failed to cancel transfer");
+		/* It may never return, do not wait for it */
+		rx->xfer = NULL;
+	} else if (forget) {
+		rx->xfer = NULL;
+	}
+}
+
+/* Must be called with data->lock held */
+static bool usbh_bt_hci_rx_is_idle(const struct usbh_bt_hci_rx *const rx)
+{
+	return rx->xfer == NULL && !rx->busy;
+}
+
+/*
+ * Must be called with data->lock held and USBH_BT_HCI_OPEN cleared. Cancels
+ * the IN transfers and waits until the RX thread is done with them.
+ */
+static void usbh_bt_hci_rx_stop(struct usbh_bt_hci_data *const data)
+{
+	if (data->udev != NULL) {
+		usbh_bt_hci_rx_cancel(data, &data->evt_rx, false);
+		usbh_bt_hci_rx_cancel(data, &data->acl_rx, false);
+	}
+
+	while (!usbh_bt_hci_rx_is_idle(&data->evt_rx) || !usbh_bt_hci_rx_is_idle(&data->acl_rx)) {
+		(void)k_condvar_wait(&data->rx_idle, &data->lock, K_FOREVER);
 	}
 }
 
@@ -308,48 +369,70 @@ static void usbh_bt_hci_rx_thread(void *p1, void *p2, void *p3)
 
 	while (true) {
 		struct usbh_bt_hci_rx *rx;
+		bool process;
 		uint8_t ep;
 		int ret;
 
 		k_msgq_get(&data->rx_msgq, &xfer, K_FOREVER);
 
+		LOG_DBG("ep 0x%02x err %d len %u", xfer->ep, xfer->err, xfer->buf->len);
+
 		k_mutex_lock(&data->lock, K_FOREVER);
 
-		if (xfer->ep == data->evt_ep) {
+		/*
+		 * A transfer that is not pending any more was forgotten on
+		 * removal or after a failed cancellation, and is only freed.
+		 */
+		if (data->evt_rx.xfer == xfer) {
 			rx = &data->evt_rx;
-		} else {
+		} else if (data->acl_rx.xfer == xfer) {
 			rx = &data->acl_rx;
-		}
-
-		ep = xfer->ep;
-		LOG_DBG("ep 0x%02x err %d len %u", ep, xfer->err, xfer->buf->len);
-
-		/* A transfer cancelled by close may return after a new open */
-		if (rx->xfer == xfer) {
-			rx->xfer = NULL;
 		} else {
 			rx = NULL;
 		}
 
-		if (rx != NULL && atomic_test_bit(&data->flags, USBH_BT_HCI_OPEN)) {
+		process = false;
+		if (rx != NULL) {
+			rx->xfer = NULL;
+			rx->busy = true;
+			process = atomic_test_bit(&data->flags, USBH_BT_HCI_OPEN) &&
+				  !atomic_test_bit(&data->flags, USBH_BT_HCI_LOST);
+		}
+
+		k_mutex_unlock(&data->lock);
+
+		/* Not under data->lock, delivery may wait for the Host */
+		if (process) {
 			if (xfer->err == 0) {
 				usbh_bt_hci_reassemble(dev, rx, xfer->buf->data, xfer->buf->len);
 			} else if (xfer->err != -ECONNRESET) {
-				LOG_WRN("Endpoint 0x%02x transfer failed (%d)", ep, xfer->err);
+				LOG_WRN("Endpoint 0x%02x transfer failed (%d)", xfer->ep,
+					xfer->err);
 			}
 		}
 
 		net_buf_unref(xfer->buf);
 		(void)uhc_xfer_unref(xfer);
 
-		if (rx != NULL && atomic_test_bit(&data->flags, USBH_BT_HCI_OPEN) &&
-		    atomic_test_bit(&data->flags, USBH_BT_HCI_CONNECTED)) {
+		if (rx == NULL) {
+			continue;
+		}
+
+		k_mutex_lock(&data->lock, K_FOREVER);
+
+		rx->busy = false;
+
+		if (atomic_test_bit(&data->flags, USBH_BT_HCI_OPEN) &&
+		    atomic_test_bit(&data->flags, USBH_BT_HCI_CONNECTED) &&
+		    !atomic_test_bit(&data->flags, USBH_BT_HCI_LOST)) {
+			ep = (rx == &data->evt_rx) ? data->evt_ep : data->acl_in_ep;
 			ret = usbh_bt_hci_rx_submit(dev, rx, ep);
 			if (ret != 0) {
 				LOG_ERR("Failed to resubmit endpoint 0x%02x (%d)", ep, ret);
 			}
 		}
 
+		k_condvar_broadcast(&data->rx_idle);
 		k_mutex_unlock(&data->lock);
 	}
 }
@@ -385,8 +468,7 @@ static int usbh_bt_hci_open(const struct device *dev)
 	if (ret != 0) {
 		LOG_ERR("Failed to start IN transfers (%d)", ret);
 		atomic_clear_bit(&data->flags, USBH_BT_HCI_OPEN);
-		usbh_bt_hci_rx_cancel(data, &data->evt_rx);
-		usbh_bt_hci_rx_cancel(data, &data->acl_rx);
+		usbh_bt_hci_rx_stop(data);
 	}
 
 unlock:
@@ -403,8 +485,9 @@ static int usbh_bt_hci_close(const struct device *dev)
 	atomic_clear_bit(&data->flags, USBH_BT_HCI_OPEN);
 
 	k_mutex_lock(&data->lock, K_FOREVER);
-	usbh_bt_hci_rx_cancel(data, &data->evt_rx);
-	usbh_bt_hci_rx_cancel(data, &data->acl_rx);
+	usbh_bt_hci_rx_stop(data);
+	/* The next open uses the controller connected now, if any */
+	atomic_clear_bit(&data->flags, USBH_BT_HCI_LOST);
 	k_mutex_unlock(&data->lock);
 
 	return 0;
@@ -429,7 +512,8 @@ static int usbh_bt_hci_send(const struct device *dev, struct net_buf *buf)
 
 	k_mutex_lock(&data->lock, K_FOREVER);
 
-	if (!atomic_test_bit(&data->flags, USBH_BT_HCI_CONNECTED)) {
+	if (!atomic_test_bit(&data->flags, USBH_BT_HCI_CONNECTED) ||
+	    atomic_test_bit(&data->flags, USBH_BT_HCI_LOST)) {
 		ret = -ENODEV;
 		goto unlock;
 	}
@@ -464,10 +548,10 @@ static int usbh_bt_hci_send(const struct device *dev, struct net_buf *buf)
 	if (h4_type == BT_HCI_H4_CMD) {
 		struct usb_setup_packet *const setup = (void *)xfer->setup_pkt;
 
-		setup->bmRequestType = USBH_BT_HCI_CMD_REQTYPE;
+		setup->bmRequestType = data->cmd_reqtype;
 		setup->bRequest = USBH_BT_HCI_CMD_REQUEST;
 		setup->wValue = 0U;
-		setup->wIndex = 0U;
+		setup->wIndex = sys_cpu_to_le16(data->ifnum);
 		setup->wLength = sys_cpu_to_le16(len);
 	}
 
@@ -518,8 +602,7 @@ static int usbh_bt_hci_class_probe(struct usbh_class_data *const c_data,
 	uint8_t acl_out_ep = 0U;
 
 	if_desc = usbh_desc_get_iface(udev, ifnum);
-	if (if_desc == NULL ||
-	    if_desc->bInterfaceClass != USB_BCC_WIRELESS_CONTROLLER ||
+	if (if_desc == NULL || if_desc->bInterfaceClass != USB_BCC_WIRELESS_CONTROLLER ||
 	    if_desc->bInterfaceSubClass != 0x01U || if_desc->bInterfaceProtocol != 0x01U) {
 		return -ENOTSUP;
 	}
@@ -560,6 +643,13 @@ static int usbh_bt_hci_class_probe(struct usbh_class_data *const c_data,
 	}
 
 	data->udev = udev;
+	if (iface == USBH_CLASS_IFNUM_DEVICE) {
+		data->cmd_reqtype = USBH_BT_HCI_CMD_REQTYPE_DEVICE;
+		data->ifnum = 0U;
+	} else {
+		data->cmd_reqtype = USBH_BT_HCI_CMD_REQTYPE_IFACE;
+		data->ifnum = ifnum;
+	}
 	data->evt_ep = evt_ep;
 	data->acl_in_ep = acl_in_ep;
 	data->acl_out_ep = acl_out_ep;
@@ -567,9 +657,12 @@ static int usbh_bt_hci_class_probe(struct usbh_class_data *const c_data,
 
 	k_mutex_unlock(&data->lock);
 
-	LOG_INF("Controller %04x:%04x, event 0x%02x, ACL 0x%02x/0x%02x",
-		udev->dev_desc.idVendor, udev->dev_desc.idProduct,
-		evt_ep, acl_in_ep, acl_out_ep);
+	LOG_INF("Controller %04x:%04x, event 0x%02x, ACL 0x%02x/0x%02x", udev->dev_desc.idVendor,
+		udev->dev_desc.idProduct, evt_ep, acl_in_ep, acl_out_ep);
+
+	if (atomic_test_bit(&data->flags, USBH_BT_HCI_LOST)) {
+		LOG_WRN("Controller not used until the transport is closed and opened again");
+	}
 
 	k_sem_give(&data->connected);
 
@@ -580,17 +673,32 @@ static int usbh_bt_hci_class_removed(struct usbh_class_data *const c_data)
 {
 	const struct device *dev = c_data->priv;
 	struct usbh_bt_hci_data *const data = dev->data;
+	bool open;
 
 	k_mutex_lock(&data->lock, K_FOREVER);
 
-	/* The host controller returns the pending transfers with -ECONNRESET */
+	/*
+	 * Not every host controller driver returns the transfers of a removed
+	 * device. Cancel them while udev is still valid and forget them; one
+	 * that still returns is only freed by the RX thread.
+	 */
+	usbh_bt_hci_rx_cancel(data, &data->evt_rx, true);
+	usbh_bt_hci_rx_cancel(data, &data->acl_rx, true);
+
+	/* The Host is not told, keep a new controller out of this session */
+	open = atomic_test_bit(&data->flags, USBH_BT_HCI_OPEN);
+	if (open) {
+		atomic_set_bit(&data->flags, USBH_BT_HCI_LOST);
+	}
+
 	atomic_clear_bit(&data->flags, USBH_BT_HCI_CONNECTED);
 	data->udev = NULL;
 	k_sem_reset(&data->connected);
+	k_condvar_broadcast(&data->rx_idle);
 
 	k_mutex_unlock(&data->lock);
 
-	if (atomic_test_bit(&data->flags, USBH_BT_HCI_OPEN)) {
+	if (open) {
 		LOG_WRN("Controller removed while the transport is open");
 	} else {
 		LOG_INF("Controller removed");
@@ -628,9 +736,10 @@ static int usbh_bt_hci_init(const struct device *dev)
 	k_tid_t tid;
 
 	k_mutex_init(&data->lock);
+	k_condvar_init(&data->rx_idle);
 	k_sem_init(&data->connected, 0, 1);
-	k_msgq_init(&data->rx_msgq, (char *)data->rx_msgq_buf,
-		    sizeof(data->rx_msgq_buf[0]), ARRAY_SIZE(data->rx_msgq_buf));
+	k_msgq_init(&data->rx_msgq, (char *)data->rx_msgq_buf, sizeof(data->rx_msgq_buf[0]),
+		    ARRAY_SIZE(data->rx_msgq_buf));
 	data->evt_rx.h4_type = BT_HCI_H4_EVT;
 	data->acl_rx.h4_type = BT_HCI_H4_ACL;
 
@@ -642,23 +751,22 @@ static int usbh_bt_hci_init(const struct device *dev)
 	return 0;
 }
 
-#define USBH_BT_HCI_DEFINE(n)								\
-	static K_KERNEL_STACK_DEFINE(usbh_bt_hci_stack_##n,				\
-				     CONFIG_USBH_BT_HCI_RX_STACK_SIZE);			\
-											\
-	static const struct usbh_bt_hci_config usbh_bt_hci_config_##n = {		\
-		.common = BT_DT_HCI_DRIVER_CONFIG_INST_GET(n),				\
-		.stack = usbh_bt_hci_stack_##n,						\
-		.stack_size = K_KERNEL_STACK_SIZEOF(usbh_bt_hci_stack_##n),		\
-	};										\
-											\
-	static struct usbh_bt_hci_data usbh_bt_hci_data_##n;				\
-											\
-	DEVICE_DT_INST_DEFINE(n, usbh_bt_hci_init, NULL, &usbh_bt_hci_data_##n,	\
-			      &usbh_bt_hci_config_##n, POST_KERNEL,			\
-			      CONFIG_KERNEL_INIT_PRIORITY_DEVICE, &usbh_bt_hci_api);	\
-											\
-	USBH_DEFINE_CLASS(usbh_bt_hci_c_data_##n, &usbh_bt_hci_class_api,		\
+#define USBH_BT_HCI_DEFINE(n)                                                                      \
+	static K_KERNEL_STACK_DEFINE(usbh_bt_hci_stack_##n, CONFIG_USBH_BT_HCI_RX_STACK_SIZE);     \
+                                                                                                   \
+	static const struct usbh_bt_hci_config usbh_bt_hci_config_##n = {                          \
+		.common = BT_DT_HCI_DRIVER_CONFIG_INST_GET(n),                                     \
+		.stack = usbh_bt_hci_stack_##n,                                                    \
+		.stack_size = K_KERNEL_STACK_SIZEOF(usbh_bt_hci_stack_##n),                        \
+	};                                                                                         \
+                                                                                                   \
+	static struct usbh_bt_hci_data usbh_bt_hci_data_##n;                                       \
+                                                                                                   \
+	DEVICE_DT_INST_DEFINE(n, usbh_bt_hci_init, NULL, &usbh_bt_hci_data_##n,                    \
+			      &usbh_bt_hci_config_##n, POST_KERNEL,                                \
+			      CONFIG_KERNEL_INIT_PRIORITY_DEVICE, &usbh_bt_hci_api);               \
+                                                                                                   \
+	USBH_DEFINE_CLASS(usbh_bt_hci_c_data_##n, &usbh_bt_hci_class_api,                          \
 			  (void *)DEVICE_DT_INST_GET(n), usbh_bt_hci_filters)
 
 DT_INST_FOREACH_STATUS_OKAY(USBH_BT_HCI_DEFINE);
