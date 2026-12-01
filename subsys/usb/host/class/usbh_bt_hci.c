@@ -238,6 +238,20 @@ static int usbh_bt_hci_rx_cb(struct usb_device *const udev, struct uhc_transfer 
 
 	if (k_msgq_put(&data->rx_msgq, &xfer, K_NO_WAIT) != 0) {
 		LOG_ERR("RX queue full");
+
+		/* Do not leave the endpoint waiting for a transfer that is gone */
+		k_mutex_lock(&data->lock, K_FOREVER);
+		if (data->evt_rx.xfer == xfer) {
+			data->evt_rx.xfer = NULL;
+		}
+
+		if (data->acl_rx.xfer == xfer) {
+			data->acl_rx.xfer = NULL;
+		}
+
+		k_condvar_broadcast(&data->rx_idle);
+		k_mutex_unlock(&data->lock);
+
 		net_buf_unref(xfer->buf);
 		(void)uhc_xfer_unref(xfer);
 	}
@@ -537,7 +551,7 @@ static int usbh_bt_hci_send(const struct device *dev, struct net_buf *buf)
 		goto unlock;
 	}
 
-	net_buf_add_mem(xfer_buf, &buf->data[1], len);
+	(void)net_buf_add_mem(xfer_buf, &buf->data[1], len);
 
 	xfer = usbh_xfer_alloc(data->udev, ep, usbh_bt_hci_tx_cb, (void *)dev);
 	if (xfer == NULL) {
