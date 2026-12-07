@@ -440,9 +440,14 @@ int usbh_device_set_configuration(struct usb_device *const udev, const uint8_t n
 		goto error;
 	}
 
-	err = usbh_req_set_cfg(udev, num);
+	/*
+	 * num counts the configuration descriptors from 1, but the request
+	 * takes the value the descriptor gives, which may be in another order.
+	 */
+	err = usbh_req_set_cfg(udev, cfg_desc.bConfigurationValue);
 	if (err) {
-		LOG_ERR("Set Configuration %u request failed", num);
+		LOG_ERR("Set Configuration %u request failed",
+			cfg_desc.bConfigurationValue);
 		goto error;
 	}
 
