@@ -6,11 +6,11 @@
 /*
  * Bluetooth HCI transport over a USB Bluetooth controller (USB host side).
  *
- * The controller is a Wireless Controller class (0xE0/0x01/0x01) function
- * as defined in Bluetooth Core Specification Vol 4, Part B: HCI commands are
- * class requests on the default control endpoint, HCI events arrive on an
- * interrupt IN endpoint and ACL data uses a pair of bulk endpoints.
- * Synchronous (isochronous endpoint) data is not supported.
+ * Legacy mode of the USB transport layer, Bluetooth Core Specification 7.0,
+ * Vol 4, Part B: HCI commands are class requests on the default control
+ * endpoint, HCI events arrive on an interrupt IN endpoint and ACL data uses a
+ * pair of bulk endpoints. Synchronous data on the isochronous interface and
+ * the bulk serialization mode are not supported.
  */
 
 #include <string.h>
@@ -603,6 +603,61 @@ static int usbh_bt_hci_class_init(struct usbh_class_data *const c_data)
 	return 0;
 }
 
+/*
+ * The isochronous interface follows the HCI interface in a USB transport layer
+ * function. It is not used, but required to be there with an isochronous IN and
+ * OUT endpoint in its alternate settings.
+ */
+static bool usbh_bt_hci_has_isoc_iface(const struct usb_device *const udev, const uint8_t ifnum)
+{
+	const struct usb_if_descriptor *if_desc;
+	const struct usb_desc_header *desc;
+	bool isoc_in = false;
+	bool isoc_out = false;
+
+	if (ifnum == UINT8_MAX) {
+		return false;
+	}
+
+	if_desc = usbh_desc_get_iface(udev, ifnum + 1U);
+	if (if_desc == NULL || if_desc->bInterfaceClass != USB_BCC_WIRELESS_CONTROLLER ||
+	    if_desc->bInterfaceSubClass != 0x01U || if_desc->bInterfaceProtocol != 0x01U) {
+		return false;
+	}
+
+	for (desc = usbh_desc_get_next(if_desc); desc != NULL; desc = usbh_desc_get_next(desc)) {
+		const struct usb_ep_descriptor *const ep_desc = (const void *)desc;
+
+		if (desc->bDescriptorType == USB_DESC_INTERFACE) {
+			const struct usb_if_descriptor *const alt_desc = (const void *)desc;
+
+			if (!usbh_desc_is_valid_interface(desc) ||
+			    alt_desc->bInterfaceNumber != if_desc->bInterfaceNumber) {
+				break;
+			}
+
+			continue;
+		}
+
+		if (desc->bDescriptorType == USB_DESC_INTERFACE_ASSOC) {
+			break;
+		}
+
+		if (!usbh_desc_is_valid_endpoint(desc) ||
+		    (ep_desc->bmAttributes & USB_EP_TRANSFER_TYPE_MASK) != USB_EP_TYPE_ISO) {
+			continue;
+		}
+
+		if (USB_EP_DIR_IS_IN(ep_desc->bEndpointAddress)) {
+			isoc_in = true;
+		} else {
+			isoc_out = true;
+		}
+	}
+
+	return isoc_in && isoc_out;
+}
+
 static int usbh_bt_hci_class_probe(struct usbh_class_data *const c_data,
 				   struct usb_device *const udev, const uint8_t iface)
 {
@@ -646,6 +701,11 @@ static int usbh_bt_hci_class_probe(struct usbh_class_data *const c_data,
 
 	if (evt_ep == 0U || acl_in_ep == 0U || acl_out_ep == 0U) {
 		LOG_ERR("Interface %u lacks the HCI endpoints", ifnum);
+		return -ENOTSUP;
+	}
+
+	if (!usbh_bt_hci_has_isoc_iface(udev, ifnum)) {
+		LOG_ERR("Interface %u is not followed by the isochronous interface", ifnum);
 		return -ENOTSUP;
 	}
 
