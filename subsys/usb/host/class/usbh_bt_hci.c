@@ -604,9 +604,10 @@ static int usbh_bt_hci_class_init(struct usbh_class_data *const c_data)
 }
 
 /*
- * The isochronous interface follows the HCI interface in a USB transport layer
- * function. It is not used, but required to be there with an isochronous IN and
- * OUT endpoint in its alternate settings.
+ * In a USB transport layer function, the HCI interface is followed by the
+ * isochronous interface, with an isochronous IN and OUT endpoint in its
+ * alternate settings. The driver does not use it, so a function without it is
+ * accepted with a warning.
  */
 static bool usbh_bt_hci_has_isoc_iface(const struct usb_device *const udev, const uint8_t ifnum)
 {
@@ -705,8 +706,7 @@ static int usbh_bt_hci_class_probe(struct usbh_class_data *const c_data,
 	}
 
 	if (!usbh_bt_hci_has_isoc_iface(udev, ifnum)) {
-		LOG_ERR("Interface %u is not followed by the isochronous interface", ifnum);
-		return -ENOTSUP;
+		LOG_WRN("Function is not compliant, no isochronous interface after %u", ifnum);
 	}
 
 	k_mutex_lock(&data->lock, K_FOREVER);
