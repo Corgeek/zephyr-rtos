@@ -47,6 +47,14 @@
 /* As Linux's MIN_OSCR_DELTA */
 #define MIN_MATCH_CYCLES 16U
 
+/*
+ * Writes to the RTC reach its 32.768 kHz domain a few of its cycles later,
+ * about 100 us; entering standby before then can lose them, so an alarm
+ * set just before does not wake the machine. On an SL-C3200 that happened
+ * about every other time, and never with this wait.
+ */
+#define RTC_SETTLE_US 1000U
+
 void pxa27x_standby(void);
 
 static struct pxa_pm_wakeup wake_cause;
@@ -79,13 +87,19 @@ void pm_state_set(enum pm_state state, uint8_t substate_id)
 	sys_write32(UINT32_MAX, PEDR);
 	sys_write32(UINT32_MAX, PKSR);
 
+	k_busy_wait(RTC_SETTLE_US);
+
 	uint32_t oier = sys_read32(OIER);
 	uint32_t osmr0 = sys_read32(OSMR0);
 	uint32_t oscr = sys_read32(OSCR);
 
 	pxa27x_standby();
 
-	if ((osmr0 - oscr) < MIN_MATCH_CYCLES) {
+	/*
+	 * Interrupts are off, so match 0 may have passed already, and the
+	 * pending match does not survive standby: move it just ahead.
+	 */
+	if ((int32_t)(osmr0 - oscr) < (int32_t)MIN_MATCH_CYCLES) {
 		osmr0 = oscr + MIN_MATCH_CYCLES;
 	}
 	sys_write32(osmr0, OSMR0);
