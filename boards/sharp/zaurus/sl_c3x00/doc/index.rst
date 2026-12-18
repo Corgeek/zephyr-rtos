@@ -45,7 +45,8 @@ Supported Features
 .. zephyr:board-supported-hw::
 
 Not supported: the touch screen, the CF/PCMCIA sockets, the SD slot, the NAND
-flash, the microdrive, USB, IrDA, audio, sleep modes and CPU frequency scaling.
+flash, the microdrive, USB device, IrDA, audio, the sleep mode (suspend to RAM)
+and CPU frequency scaling.
 
 The battery ADC is a MAX1111 on SSP2: input 1 is the battery thermistor, which
 reads only while SCOOP1 GPIO 8 powers it, input 2 the battery voltage and input
@@ -57,6 +58,14 @@ does it.
 The RTC counts seconds since 1970 (UTC), as Linux reads it, and keeps counting
 while the machine is off. The watchdog is match register 3 of the OS timer and
 cannot be stopped once started.
+
+With :kconfig:option:`CONFIG_PM`, ``PM_STATE_STANDBY`` is the PXA27x standby
+mode. The OS timer does not run there, so the state is only entered through
+:c:func:`pm_state_force`, and the machine stays in it until a wake-up source
+set with ``pxa_pm_set_wakeup()`` (``soc.h``) fires: the power key is
+``PXA_PKWR_GPIO95`` and the RTC alarm ``PXA_PWER_RTC``. The uptime does not
+advance meanwhile. The OS timer comes out of standby reset; the kernel tick is
+put back, but a running watchdog, on the same timer, is not.
 
 :c:func:`sys_poweroff` and :c:func:`sys_reboot` reset the machine through its
 reset generator, as Linux does. The boot loader then powers the machine off,
@@ -129,6 +138,7 @@ Where QEMU differs from the hardware:
   :kconfig:option:`CONFIG_DMA_PXA_QEMU_MEM_WIDTH` to run memory-to-memory
   transfers there. Its transfers also complete as soon as they start.
 - Its RTC has no 1 Hz interrupt, so RTC update callbacks never come.
+- Standby is left on the next interrupt, the OS timer's included.
 - The MAX1111 reads fixed values: 0xd0 for the battery, 0x80 for the AC
   adapter and 0xe0 for the thermistor while it is powered. The AC adapter
   reads as plugged in.

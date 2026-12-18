@@ -3,6 +3,7 @@
 
 zephyr_include_directories(.)
 zephyr_sources(soc.c)
+zephyr_sources_ifdef(CONFIG_PM power.c standby.S)
 
 # The AArch32 linker script is shared with the Cortex-A/R port; nothing in it
 # is Cortex specific.

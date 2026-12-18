@@ -21,6 +21,19 @@
 			reg = <0>;
 			i-cache-line-size = <32>;
 			d-cache-line-size = <32>;
+			cpu-power-states = <&standby>;
+		};
+
+		power-states {
+			/*
+			 * The OS timer does not run in standby: only entered
+			 * when forced, until a wake-up source fires.
+			 */
+			standby: standby {
+				compatible = "zephyr,power-state";
+				power-state-name = "standby";
+				min-residency-us = <1000000>;
+			};
 		};
 	};
 
