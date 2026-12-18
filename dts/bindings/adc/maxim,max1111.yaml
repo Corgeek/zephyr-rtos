@@ -1,0 +1,17 @@
+# Copyright (c) 2026 Takayuki Goto
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Maxim MAX1111 four-input 8-bit serial ADC, with a 2.048 V internal
+  reference. Inputs are single-ended against COM.
+
+compatible: "maxim,max1111"
+
+include: [adc-controller.yaml, spi-device.yaml]
+
+properties:
+  "#io-channel-cells":
+    const: 1
+
+io-channel-cells:
+  - input

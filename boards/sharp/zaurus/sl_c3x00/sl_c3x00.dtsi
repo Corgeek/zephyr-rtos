@@ -12,6 +12,7 @@
  */
 
 #include <arm/intel/pxa270.dtsi>
+#include <zephyr/dt-bindings/adc/adc.h>
 #include <zephyr/dt-bindings/gpio/gpio.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <zephyr/dt-bindings/input/keymap.h>
@@ -286,6 +287,48 @@
 		spi-max-frequency = <50000>;
 		backlight-on-gpios = <&scoop2 7 GPIO_ACTIVE_HIGH>;
 		backlight-cont-gpios = <&scoop2 6 GPIO_ACTIVE_LOW>;
+	};
+
+	/*
+	 * Battery ADC, at Linux's 450 kHz. LSB 8 mV at the pins; the battery
+	 * and AC inputs come through dividers whose ratios Linux does not
+	 * give, so its charger works on raw codes. The thermistor input only
+	 * reads while SCOOP1 bit 8 (ADC_TEMP_ON) powers it.
+	 */
+	max1111: adc@2 {
+		compatible = "maxim,max1111";
+		reg = <2>;
+		spi-max-frequency = <450000>;
+		#io-channel-cells = <1>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* Battery temperature */
+		channel@1 {
+			reg = <1>;
+			zephyr,gain = "ADC_GAIN_1";
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <8>;
+		};
+
+		/* Battery voltage */
+		channel@2 {
+			reg = <2>;
+			zephyr,gain = "ADC_GAIN_1";
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <8>;
+		};
+
+		/* AC adapter voltage */
+		channel@3 {
+			reg = <3>;
+			zephyr,gain = "ADC_GAIN_1";
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <8>;
+		};
 	};
 };
 
