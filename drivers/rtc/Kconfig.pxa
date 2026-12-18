@@ -1,0 +1,10 @@
+# Copyright (c) 2026 Takayuki Goto
+# SPDX-License-Identifier: Apache-2.0
+
+config RTC_PXA
+	bool "PXA2xx real-time clock"
+	default y
+	depends on DT_HAS_INTEL_PXA2XX_RTC_ENABLED
+	help
+	  Real-time clock of the Intel/Marvell PXA2xx: the seconds counter
+	  and its alarm.

@@ -54,6 +54,16 @@
 			status = "disabled";
 		};
 
+		rtc: rtc@40900000 {
+			compatible = "intel,pxa2xx-rtc";
+			reg = <0x40900000 0x100>;
+			interrupts = <30 0>, <31 0>;
+			interrupt-names = "hz", "alarm";
+			interrupt-parent = <&intc>;
+			alarms-count = <1>;
+			status = "disabled";
+		};
+
 		ost: timer@40a00000 {
 			compatible = "intel,pxa2xx-timer";
 			reg = <0x40a00000 0x1000>;

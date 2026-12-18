@@ -20,6 +20,7 @@
 	aliases {
 		led0 = &green_led;
 		led1 = &orange_led;
+		rtc = &rtc;
 	};
 
 	/*
@@ -240,6 +241,10 @@
 };
 
 &dma {
+	status = "okay";
+};
+
+&rtc {
 	status = "okay";
 };
 

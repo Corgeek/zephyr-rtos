@@ -47,6 +47,9 @@ Supported Features
 Not supported: the touch screen, the CF/PCMCIA sockets, the SD slot, the NAND
 flash, the microdrive, USB, IrDA, audio, sleep modes and CPU frequency scaling.
 
+The RTC counts seconds since 1970 (UTC), as Linux reads it, and keeps counting
+while the machine is off.
+
 :c:func:`sys_poweroff` and :c:func:`sys_reboot` reset the machine through its
 reset generator, as Linux does. The boot loader then powers the machine off,
 and starts it again on the power key, or, after :c:func:`sys_reboot`, boots
@@ -117,6 +120,7 @@ Where QEMU differs from the hardware:
   2 GB one and crashes. Build with
   :kconfig:option:`CONFIG_DMA_PXA_QEMU_MEM_WIDTH` to run memory-to-memory
   transfers there. Its transfers also complete as soon as they start.
+- Its RTC has no 1 Hz interrupt, so RTC update callbacks never come.
 
 Running on hardware
 *******************

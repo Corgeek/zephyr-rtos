@@ -1,0 +1,23 @@
+# Copyright (c) 2026 Takayuki Goto
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Intel/Marvell PXA2xx real-time clock.
+
+  The seconds counter is read as seconds since 1970 (UTC), as Linux does,
+  and has one alarm. interrupts lists the 1 Hz tick and the alarm sources,
+  in that order.
+
+compatible: "intel,pxa2xx-rtc"
+
+include: rtc-device.yaml
+
+properties:
+  reg:
+    required: true
+
+  interrupts:
+    required: true
+
+  alarms-count:
+    const: 1
