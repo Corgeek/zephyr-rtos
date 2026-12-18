@@ -1,0 +1,32 @@
+# Copyright (c) 2026 Takayuki Goto
+# SPDX-License-Identifier: Apache-2.0
+
+config DMA_PXA
+	bool "PXA2xx DMA controller"
+	default y
+	depends on DT_HAS_INTEL_PXA2XX_DMA_ENABLED
+	help
+	  DMA controller of the Intel/Marvell PXA2xx, in descriptor fetch
+	  mode.
+
+if DMA_PXA
+
+config DMA_PXA_DESCRIPTORS
+	int "Descriptors per channel"
+	default 8
+	range 1 1024
+	help
+	  Descriptors set aside for each channel. A block takes one descriptor
+	  for every 8160 bytes. They are 16 bytes each, and are placed in
+	  non-cacheable memory when NOCACHE_MEMORY is enabled.
+
+config DMA_PXA_QEMU_MEM_WIDTH
+	bool "Give memory-to-memory descriptors a width, for QEMU"
+	help
+	  The PXA DMA model of QEMU (up to 9.1, where the PXA machines were
+	  removed) takes the zero width that the manual asks for in
+	  memory-to-memory moves as a width of 2 GB and crashes. Enable this
+	  when running in QEMU to use a one-byte width instead. Leave it off
+	  on hardware.
+
+endif # DMA_PXA

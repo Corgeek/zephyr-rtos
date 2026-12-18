@@ -239,6 +239,10 @@
 	status = "okay";
 };
 
+&dma {
+	status = "okay";
+};
+
 &gpio0 {
 	status = "okay";
 };

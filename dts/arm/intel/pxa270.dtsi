@@ -39,6 +39,21 @@
 			status = "okay";
 		};
 
+		/*
+		 * 32 channels on one interrupt source. DRCMR64 and up sit at
+		 * 0x1100, past the per-channel descriptor registers.
+		 */
+		dma: dma-controller@40000000 {
+			compatible = "intel,pxa2xx-dma";
+			reg = <0x40000000 0x2000>;
+			interrupts = <25 0>;
+			interrupt-parent = <&intc>;
+			dma-channels = <32>;
+			dma-requests = <75>;
+			#dma-cells = <2>;
+			status = "disabled";
+		};
+
 		ost: timer@40a00000 {
 			compatible = "intel,pxa2xx-timer";
 			reg = <0x40a00000 0x1000>;

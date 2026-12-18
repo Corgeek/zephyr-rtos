@@ -111,6 +111,13 @@ QEMU is used and fails with an unsupported machine type. QEMU is given
 ``zephyr.bin`` as a ``zImage`` and loads it at SDRAM plus 64 kB, so every run
 also goes through the move to the link address.
 
+Where QEMU differs from the hardware:
+
+- Its DMA controller takes the zero width of memory-to-memory descriptors as a
+  2 GB one and crashes. Build with
+  :kconfig:option:`CONFIG_DMA_PXA_QEMU_MEM_WIDTH` to run memory-to-memory
+  transfers there. Its transfers also complete as soon as they start.
+
 Running on hardware
 *******************
 

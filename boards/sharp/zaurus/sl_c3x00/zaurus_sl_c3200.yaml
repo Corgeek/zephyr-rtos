@@ -9,6 +9,7 @@ toolchain:
 ram: 65504
 supported:
   - display
+  - dma
   - gpio
   - i2c
   - input
