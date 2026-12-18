@@ -16,6 +16,9 @@
  * of SDRAM: the common voltage (COMADJ) and the VGA phase adjustment (PHAD).
  * Linux leaves that block alone, so it normally survives a kexec; when its
  * magic is missing the driver uses Linux's fallbacks.
+ *
+ * The backlight is LED 0 of the LED API: a brightness of 0 to 100 percent
+ * scales to Linux's 0 to 0x2f.
  */
 
 #define DT_DRV_COMPAT sharp_corgi_lcd
@@ -23,6 +26,7 @@
 #include <errno.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/led.h>
 #include <zephyr/drivers/spi.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -245,6 +249,22 @@ static int corgi_set_backlight(const struct corgi_lcd_config *cfg, uint8_t level
 	return gpio_pin_set_dt(&cfg->backlight_on, duty != 0U);
 }
 
+static int corgi_lcd_set_brightness(const struct device *dev, uint32_t led, uint8_t value)
+{
+	const struct corgi_lcd_config *cfg = dev->config;
+
+	if ((led != 0U) || (value > LED_BRIGHTNESS_MAX)) {
+		return -EINVAL;
+	}
+
+	return corgi_set_backlight(cfg, (uint8_t)DIV_ROUND_UP(value * BRIGHTNESS_MAX,
+								LED_BRIGHTNESS_MAX));
+}
+
+static DEVICE_API(led, corgi_lcd_led_api) = {
+	.set_brightness = corgi_lcd_set_brightness,
+};
+
 static int corgi_lcd_init(const struct device *dev)
 {
 	const struct corgi_lcd_config *cfg = dev->config;
@@ -283,6 +303,7 @@ static int corgi_lcd_init(const struct device *dev)
 		.qvga = DT_INST_PROP(n, qvga),                                                     \
 	};                                                                                         \
 	DEVICE_DT_INST_DEFINE(n, corgi_lcd_init, NULL, NULL, &corgi_lcd_config_##n, POST_KERNEL,   \
-			      CONFIG_CORGI_LCD_INIT_PRIORITY, NULL);
+			      CONFIG_CORGI_LCD_INIT_PRIORITY,                    \
+			      &corgi_lcd_led_api);
 
 DT_INST_FOREACH_STATUS_OKAY(CORGI_LCD_INIT)

@@ -9,7 +9,7 @@ config CORGI_LCD
 	select GPIO
 	help
 	  Powers up the panel of the Zaurus C7x0/Cxx00 and turns its
-	  backlight on.
+	  backlight on. The backlight is then LED 0 of the LED API.
 
 config CORGI_LCD_INIT_PRIORITY
 	int "corgi LCD init priority"

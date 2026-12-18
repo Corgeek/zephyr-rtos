@@ -67,6 +67,9 @@ set with ``pxa_pm_set_wakeup()`` (``soc.h``) fires: the power key is
 advance meanwhile. The OS timer comes out of standby reset; the kernel tick is
 put back, but a running watchdog, on the same timer, is not.
 
+The LCD backlight is LED 0 of the timing generator's device (``lcdcon``), on
+the LED API.
+
 :c:func:`sys_poweroff` and :c:func:`sys_reboot` reset the machine through its
 reset generator, as Linux does. The boot loader then powers the machine off,
 and starts it again on the power key, or, after :c:func:`sys_reboot`, boots

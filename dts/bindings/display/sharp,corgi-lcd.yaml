@@ -8,7 +8,7 @@ description: |
   The timing generator takes one byte per register write, three address
   bits over five data bits, and powers the panel up in a fixed sequence. It
   also sets five of the six backlight duty bits; the sixth and the backlight
-  enable are GPIOs.
+  enable are GPIOs. The driver offers the backlight as LED 0 of the LED API.
 
 compatible: "sharp,corgi-lcd"
 
