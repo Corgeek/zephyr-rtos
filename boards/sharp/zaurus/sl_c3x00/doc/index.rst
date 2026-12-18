@@ -48,7 +48,8 @@ Not supported: the touch screen, the CF/PCMCIA sockets, the SD slot, the NAND
 flash, the microdrive, USB, IrDA, audio, sleep modes and CPU frequency scaling.
 
 The RTC counts seconds since 1970 (UTC), as Linux reads it, and keeps counting
-while the machine is off.
+while the machine is off. The watchdog is match register 3 of the OS timer and
+cannot be stopped once started.
 
 :c:func:`sys_poweroff` and :c:func:`sys_reboot` reset the machine through its
 reset generator, as Linux does. The boot loader then powers the machine off,

@@ -15,6 +15,7 @@ supported:
   - input
   - rtc
   - spi
+  - watchdog
 testing:
   ignore_tags:
     - bluetooth

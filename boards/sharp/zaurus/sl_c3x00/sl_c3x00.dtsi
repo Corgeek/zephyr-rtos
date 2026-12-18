@@ -21,6 +21,7 @@
 		led0 = &green_led;
 		led1 = &orange_led;
 		rtc = &rtc;
+		watchdog0 = &wdt;
 	};
 
 	/*
@@ -245,6 +246,10 @@
 };
 
 &rtc {
+	status = "okay";
+};
+
+&wdt {
 	status = "okay";
 };
 

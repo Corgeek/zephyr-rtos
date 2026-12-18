@@ -73,6 +73,14 @@
 			status = "disabled";
 		};
 
+		/* OS timer match register 3 as the watchdog */
+		wdt: watchdog@40a0000c {
+			compatible = "intel,pxa2xx-watchdog";
+			reg = <0x40a0000c 0x10>;
+			clock-frequency = <3250000>;
+			status = "disabled";
+		};
+
 		/*
 		 * One node per 32-line bank, at that bank's GPLR. GPIO0 and
 		 * GPIO1 have interrupt sources of their own; every other line

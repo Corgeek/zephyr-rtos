@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Takayuki Goto
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Watchdog of the Intel/Marvell PXA2xx OS timer: match register 3 with the
+  watchdog enable register. reg covers OSMR3 to OWER (OSMR3, OSCR, OSSR,
+  OWER), inside the OS timer, whose match register 0 the system timer uses.
+
+compatible: "intel,pxa2xx-watchdog"
+
+include: base.yaml
+
+properties:
+  reg:
+    required: true
+
+  clock-frequency:
+    type: int
+    required: true
+    description: Frequency of OSCR, in Hz
